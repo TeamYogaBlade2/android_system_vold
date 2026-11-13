@@ -313,6 +313,12 @@ status_t Disk::readPartitions() {
 
     Table table = Table::kUnknown;
     bool foundParts = false;
+    // B8000: sgdisk sometimes reports a bogus MBR for "superfloppy" cards
+    // (a filesystem written at sector 0 with no partition table). In that
+    // case foundParts becomes true but none of the partition types match,
+    // so no volume is created. Track whether we actually created one and
+    // fall through to whole-device detection when we didn't.
+    bool createdAnyVolume = false;
     for (const auto& line : output) {
         char* cline = (char*) line.c_str();
         char* token = strtok(cline, kSgdiskToken);
@@ -344,6 +350,7 @@ status_t Disk::readPartitions() {
                 case 0x0c: // W95 FAT32 (LBA)
                 case 0x0e: // W95 FAT16 (LBA)
                     createPublicVolume(partDevice);
+                    createdAnyVolume = true;
                     break;
                 }
             } else if (table == Table::kGpt) {
@@ -352,15 +359,17 @@ status_t Disk::readPartitions() {
 
                 if (!strcasecmp(typeGuid, kGptBasicData)) {
                     createPublicVolume(partDevice);
+                    createdAnyVolume = true;
                 } else if (!strcasecmp(typeGuid, kGptAndroidExpand)) {
                     createPrivateVolume(partDevice, partGuid);
+                    createdAnyVolume = true;
                 }
             }
         }
     }
 
     // Ugly last ditch effort, treat entire disk as partition
-    if (table == Table::kUnknown || !foundParts) {
+    if (table == Table::kUnknown || !foundParts || !createdAnyVolume) {
         LOG(WARNING) << mId << " has unknown partition table; trying entire device";
 
         std::string fsType;
